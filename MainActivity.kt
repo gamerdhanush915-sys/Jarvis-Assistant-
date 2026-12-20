@@ -26,10 +26,10 @@ class MainActivity : Activity() {
         fun btn(t: String, f: () -> Unit) = Button(this).apply { text = t; setOnClickListener { f() } }
 
         col.addView(TextView(this).apply { text = "Jarvis"; textSize = 30f; setTextColor(0xFFFFB300.toInt()) })
-        col.addView(label("Anthropic API key"))
-        val key = field("key", "sk-ant-...", secret = true); col.addView(key)
+        col.addView(label("DeepSeek API key"))
+        val key = field("key", "sk-...", secret = true); col.addView(key)
         col.addView(label("Model"))
-        val model = field("model", "model", "claude-sonnet-5-5"); col.addView(model)
+        val model = field("model", "model", "deepseek-flash"); col.addView(model)
         col.addView(label("Voice language (e.g. en-IN, hi-IN, en-US). Blank = phone language"))
         val lang = field("lang", "en-IN"); col.addView(lang)
         col.addView(btn("Save") {
@@ -64,6 +64,7 @@ class MainActivity : Activity() {
     private fun refresh() {
         status.text = "Accessibility: ${if (JarvisAccess.inst != null) "ON" else "OFF"}\n" +
             "Overlay permission: ${if (Settings.canDrawOverlays(this)) "ON" else "OFF"}\n" +
-            "Shake listener: ${if (getSharedPreferences("j", 0).getBoolean("on", false)) "ON" else "OFF"}"
+            "Shake listener: ${if (getSharedPreferences("j", 0).getBoolean("on", false)) "ON" else "OFF"}\n" +
+            "Last error: ${getSharedPreferences("j", 0).getString("err", "none")}"
     }
 }

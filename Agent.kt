@@ -6,6 +6,9 @@ import android.content.Intent
 import android.hardware.camera2.CameraManager
 import android.media.AudioManager
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import android.widget.Toast
 import android.provider.AlarmClock
 import android.provider.ContactsContract
 import org.json.JSONArray
@@ -38,19 +41,27 @@ Rules: prefer direct actions (call, alarm, timer, url, open_app) over tapping wh
         running = true
         Thread {
             try { loop(ctx.applicationContext, cmd) }
-            catch (e: Exception) { Speaker.say(ctx, "Sorry, something went wrong. ${e.message ?: ""}") }
+            catch (e: Exception) { fail(ctx, e) }
             finally { running = false }
         }.start()
     }
 
+    private fun fail(ctx: Context, e: Exception) {
+        val m = e.message ?: e.javaClass.simpleName
+        ctx.getSharedPreferences("j", 0).edit().putString("err", m).apply()
+        Handler(Looper.getMainLooper()).post { Toast.makeText(ctx, "Jarvis error: $m", Toast.LENGTH_LONG).show() }
+        Speaker.say(ctx, "Sorry, something went wrong. $m")
+    }
+
     private fun loop(ctx: Context, cmd: String) {
         val p = ctx.getSharedPreferences("j", 0)
-        if ((p.getString("key", "") ?: "").isBlank()) { Speaker.say(ctx, "Please add your API key in the Jarvis app."); return }
+        if ((p.getString("key", "") ?: "").isBlank()) { Speaker.say(ctx, "Please add your DeepSeek API key in the Jarvis app."); return }
         val log = StringBuilder()
         for (step in 1..20) {
             val screen = JarvisAccess.inst?.dump() ?: "(Accessibility service is off, only direct actions work)"
             val msg = "Command: $cmd\nActions so far:\n${if (log.isEmpty()) "(none)" else log}\nCurrent screen:\n$screen"
-            val o = parse(ask(p, msg))
+            val raw = ask(p, msg)
+            val o = try { parse(raw) } catch (e: Exception) { JSONObject().put("action", "done").put("text", raw.take(300)) }
             val act = o.optString("action")
             if (act == "done") { Speaker.say(ctx, o.optString("text", "Done.")); return }
             val res = try { exec(ctx, o) } catch (e: Exception) { "failed: ${e.message}" }
@@ -66,19 +77,25 @@ Rules: prefer direct actions (call, alarm, timer, url, open_app) over tapping wh
     }
 
     private fun ask(p: android.content.SharedPreferences, msg: String): String {
+        var model = p.getString("model", "deepseek-flash") ?: "deepseek-flash"
+        if (model.isBlank() || model.startsWith("claude")) model = "deepseek-flash"
         val body = JSONObject()
-            .put("model", p.getString("model", "claude-sonnet-5-5"))
-            .put("max_tokens", 400).put("system", SYSTEM)
-            .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", msg)))
-        val c = URL("https://api.anthropic.com/v1/messages").openConnection() as HttpURLConnection
+            .put("model", model).put("max_tokens", 400).put("stream", false)
+            .put("thinking", JSONObject().put("type", "disabled"))
+            .put("messages", JSONArray()
+                .put(JSONObject().put("role", "system").put("content", SYSTEM))
+                .put(JSONObject().put("role", "user").put("content", msg)))
+        val c = URL("https://api.deepseek.com/chat/completions").openConnection() as HttpURLConnection
         c.requestMethod = "POST"; c.doOutput = true; c.connectTimeout = 15000; c.readTimeout = 60000
-        c.setRequestProperty("content-type", "application/json")
-        c.setRequestProperty("x-api-key", p.getString("key", ""))
-        c.setRequestProperty("anthropic-version", "2023-06-01")
+        c.setRequestProperty("Content-Type", "application/json")
+        c.setRequestProperty("Authorization", "Bearer " + (p.getString("key", "") ?: ""))
         c.outputStream.use { it.write(body.toString().toByteArray()) }
         val s = (if (c.responseCode in 200..299) c.inputStream else c.errorStream).bufferedReader().readText()
-        if (c.responseCode !in 200..299) throw Exception("API ${c.responseCode}")
-        return JSONObject(s).getJSONArray("content").getJSONObject(0).getString("text")
+        if (c.responseCode !in 200..299) {
+            val em = try { JSONObject(s).getJSONObject("error").getString("message") } catch (e: Exception) { s.take(150) }
+            throw Exception("API ${c.responseCode}: $em")
+        }
+        return JSONObject(s).getJSONArray("choices").getJSONObject(0).getJSONObject("message").getString("content")
     }
 
     private fun start(ctx: Context, i: Intent) { ctx.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
