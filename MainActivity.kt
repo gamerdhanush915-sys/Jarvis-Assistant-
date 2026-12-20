@@ -26,10 +26,10 @@ class MainActivity : Activity() {
         fun btn(t: String, f: () -> Unit) = Button(this).apply { text = t; setOnClickListener { f() } }
 
         col.addView(TextView(this).apply { text = "Jarvis"; textSize = 30f; setTextColor(0xFFFFB300.toInt()) })
-        col.addView(label("DeepSeek API key"))
-        val key = field("key", "sk-...", secret = true); col.addView(key)
+        col.addView(label("Gemini API key (free: aistudio.google.com/apikey)"))
+        val key = field("key", "AIza...", secret = true); col.addView(key)
         col.addView(label("Model"))
-        val model = field("model", "model", "deepseek-flash"); col.addView(model)
+        val model = field("model", "model", "gemini-3.5-flash-lite"); col.addView(model)
         col.addView(label("Voice language (e.g. en-IN, hi-IN, en-US). Blank = phone language"))
         val lang = field("lang", "en-IN"); col.addView(lang)
         col.addView(btn("Save") {

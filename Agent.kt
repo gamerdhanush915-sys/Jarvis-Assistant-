@@ -55,7 +55,7 @@ Rules: prefer direct actions (call, alarm, timer, url, open_app) over tapping wh
 
     private fun loop(ctx: Context, cmd: String) {
         val p = ctx.getSharedPreferences("j", 0)
-        if ((p.getString("key", "") ?: "").isBlank()) { Speaker.say(ctx, "Please add your DeepSeek API key in the Jarvis app."); return }
+        if ((p.getString("key", "") ?: "").isBlank()) { Speaker.say(ctx, "Please add your Gemini API key in the Jarvis app."); return }
         val log = StringBuilder()
         for (step in 1..20) {
             val screen = JarvisAccess.inst?.dump() ?: "(Accessibility service is off, only direct actions work)"
@@ -77,25 +77,39 @@ Rules: prefer direct actions (call, alarm, timer, url, open_app) over tapping wh
     }
 
     private fun ask(p: android.content.SharedPreferences, msg: String): String {
-        var model = p.getString("model", "deepseek-flash") ?: "deepseek-flash"
-        if (model.isBlank() || model.startsWith("claude")) model = "deepseek-flash"
+        var first = p.getString("model", "") ?: ""
+        if (first.isBlank() || first.startsWith("claude") || first.startsWith("deepseek")) first = "gemini-3.5-flash-lite"
+        val models = listOf(first, "gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-2.5-flash").distinct()
         val body = JSONObject()
-            .put("model", model).put("max_tokens", 400).put("stream", false)
-            .put("thinking", JSONObject().put("type", "disabled"))
-            .put("messages", JSONArray()
-                .put(JSONObject().put("role", "system").put("content", SYSTEM))
-                .put(JSONObject().put("role", "user").put("content", msg)))
-        val c = URL("https://api.deepseek.com/chat/completions").openConnection() as HttpURLConnection
-        c.requestMethod = "POST"; c.doOutput = true; c.connectTimeout = 15000; c.readTimeout = 60000
-        c.setRequestProperty("Content-Type", "application/json")
-        c.setRequestProperty("Authorization", "Bearer " + (p.getString("key", "") ?: ""))
-        c.outputStream.use { it.write(body.toString().toByteArray()) }
-        val s = (if (c.responseCode in 200..299) c.inputStream else c.errorStream).bufferedReader().readText()
-        if (c.responseCode !in 200..299) {
+            .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", SYSTEM))))
+            .put("contents", JSONArray().put(JSONObject().put("role", "user")
+                .put("parts", JSONArray().put(JSONObject().put("text", msg)))))
+            .put("generationConfig", JSONObject().put("maxOutputTokens", 2000).put("responseMimeType", "application/json"))
+            .toString().toByteArray()
+        var lastErr = "no response"
+        for (m in models) {
+            val c = URL("https://generativelanguage.googleapis.com/v1beta/models/$m:generateContent").openConnection() as HttpURLConnection
+            c.requestMethod = "POST"; c.doOutput = true; c.connectTimeout = 15000; c.readTimeout = 60000
+            c.setRequestProperty("Content-Type", "application/json")
+            c.setRequestProperty("x-goog-api-key", (p.getString("key", "") ?: "").trim())
+            c.outputStream.use { it.write(body) }
+            val code = c.responseCode
+            val s = (if (code in 200..299) c.inputStream else c.errorStream).bufferedReader().readText()
+            if (code in 200..299) {
+                val parts = JSONObject(s).getJSONArray("candidates").getJSONObject(0)
+                    .getJSONObject("content").getJSONArray("parts")
+                val sb = StringBuilder()
+                for (i in 0 until parts.length()) {
+                    val part = parts.getJSONObject(i)
+                    if (!part.optBoolean("thought", false)) sb.append(part.optString("text"))
+                }
+                return sb.toString()
+            }
             val em = try { JSONObject(s).getJSONObject("error").getString("message") } catch (e: Exception) { s.take(150) }
-            throw Exception("API ${c.responseCode}: $em")
+            lastErr = "API $code: $em"
+            if (code != 404 && code != 429 && code != 503 && code != 500) throw Exception(lastErr)
         }
-        return JSONObject(s).getJSONArray("choices").getJSONObject(0).getJSONObject("message").getString("content")
+        throw Exception(lastErr)
     }
 
     private fun start(ctx: Context, i: Intent) { ctx.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
