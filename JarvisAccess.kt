@@ -103,6 +103,6 @@ class JarvisAccess : AccessibilityService() {
         "quick_settings" -> GLOBAL_ACTION_QUICK_SETTINGS
         "screenshot" -> GLOBAL_ACTION_TAKE_SCREENSHOT
         "lock" -> GLOBAL_ACTION_LOCK_SCREEN
-        else -> return false
+        else -> -1
     })
 }
